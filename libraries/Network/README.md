@@ -11,6 +11,12 @@ Include `<Network.h>`, call `Ethernet.begin()` in `setup()`, and call
 `begin()` initializes the controller; `Ethernet.linkUp()` reports the cable
 link and `Ethernet.hasIP()` reports when an address is available.
 
+On the Adafruit Metro CH32V407 and CH32V467, the green LED (PD15) shows
+the Ethernet link, even before DHCP completes. The yellow LED (PD14) flashes
+on transmitted or received frames. The driver updates both automatically
+during `Network.poll()` and turns them off on link loss or `Ethernet.end()`.
+Leave these two pins under driver control while Ethernet is running.
+
 DHCP is the default. For a static address, call
 `Ethernet.config(local, gateway, subnet, dns)` before `Ethernet.begin()`.
 Use `Ethernet.localIP()`, `Ethernet.gatewayIP()`, and `Ethernet.dnsIP()` to read

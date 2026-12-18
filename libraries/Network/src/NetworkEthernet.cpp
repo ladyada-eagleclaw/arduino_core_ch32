@@ -161,6 +161,47 @@ __attribute__((aligned(32))) static uint8_t txBuf[TX_N][BUF];
 
 NetworkEthernet Ethernet;
 
+#if defined(ARDUINO_ADAFRUIT_METRO_CH32V407) ||                                \
+    defined(ARDUINO_ADAFRUIT_METRO_CH32V467)
+#define METRO_ETHERNET_LEDS
+// The Metro LEDs sink current. The PHY's native LED mode has the opposite
+// link polarity and lights both LEDs with the cable unplugged.
+static constexpr uint16_t LINK_LED = GPIO_Pin_15;     // green
+static constexpr uint16_t ACTIVITY_LED = GPIO_Pin_14; // yellow
+
+static void updateMetroLeds(bool link, uint32_t frames) {
+  // One tick per PHY poll. Stretch a single frame and leave an off interval
+  // so continuous traffic blinks rather than holding the activity LED on.
+  static constexpr uint8_t halfPeriod = 60 / PHY_PERIOD_MS;
+  static uint32_t lastFrames;
+  static uint8_t ticks;
+  if (!link) {
+    lastFrames = frames;
+    ticks = 0;
+  } else {
+    if (ticks) {
+      --ticks;
+    }
+    if (!ticks && frames != lastFrames) {
+      lastFrames = frames;
+      ticks = 2 * halfPeriod;
+    }
+  }
+  GPIO_WriteBit(GPIOD, LINK_LED, link ? Bit_RESET : Bit_SET);
+  GPIO_WriteBit(GPIOD, ACTIVITY_LED, ticks > halfPeriod ? Bit_RESET : Bit_SET);
+}
+
+static void beginMetroLeds() {
+  RCC_PB2PeriphClockCmd(RCC_PB2Periph_GPIOD, ENABLE);
+  updateMetroLeds(false, 0); // Preload the inactive levels before driving.
+  GPIO_InitTypeDef pins = {};
+  pins.GPIO_Pin = LINK_LED | ACTIVITY_LED;
+  pins.GPIO_Mode = GPIO_Mode_Out_PP;
+  pins.GPIO_Speed = GPIO_Speed_Low;
+  GPIO_Init(GPIOD, &pins);
+}
+#endif
+
 static bool waitSet(volatile uint32_t &reg, uint32_t bit, uint32_t ms) {
   for (uint32_t t0 = millis(); !(reg & bit);) {
     if (millis() - t0 > ms) {
@@ -434,6 +475,9 @@ bool NetworkEthernet::begin(bool makeDefault) {
   if (makeDefault) {
     setDefault();
   }
+#if defined(METRO_ETHERNET_LEDS)
+  beginMetroLeds();
+#endif
   return true;
 }
 
@@ -454,6 +498,9 @@ void NetworkEthernet::end() {
   _running = false;
   _linked = false;
   _speed = 0;
+#if defined(METRO_ETHERNET_LEDS)
+  updateMetroLeds(false, 0);
+#endif
 }
 
 /* Speed and duplex into the MAC, then the MAC and the DMA start (the EVT's
@@ -901,6 +948,9 @@ void NetworkEthernet::poll() {
       clockOn(20); /* the PHY then finds its link again */
     }
     phyTask();
+#if defined(METRO_ETHERNET_LEDS)
+    updateMetroLeds(_linked, _rx + _tx);
+#endif
   }
   for (uint8_t n = 0; n < RX_N; n++) {
     Desc &d = rxDesc[_rxNext];
